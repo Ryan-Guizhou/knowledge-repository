@@ -1,0 +1,15 @@
+services:
+  runbook:
+    build: .
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      MODEL_URL: ${MODEL_URL:-http://host.docker.internal:11434/v1}
+      MODEL_KEY: ${MODEL_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-}
+      EMBED_MODEL: ${EMBED_MODEL:-}
+      MIN_COSINE: ${MIN_COSINE:-0.65}
+    volumes:
+      - manuals:/app/data
+volumes:
+  manuals:

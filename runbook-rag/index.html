@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Runbook · 故障手册</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#1b2942;font:15px/1.7 system-ui,sans-serif}
+header,main{max-width:1120px;margin:auto;padding:24px}
+header,.row,form{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{border-bottom:1px solid #dae0e8}b{font-size:21px;letter-spacing:-.7px}
+b:before{content:"∿";background:#143f39;color:#acffcb;border-radius:9px;padding:2px 8px;margin-right:9px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 285px;gap:44px;margin-top:36px}
+h1{font-size:clamp(26px,4vw,40px);margin:7px 0 22px;letter-spacing:-1px}
+small,#status{color:#597084;font-size:13px}strong{color:#137359;letter-spacing:2px;font-size:12px}
+form,article,aside,details{background:white;border:1px solid #dfe4ea;border-radius:15px;padding:20px}
+form{padding:9px;box-shadow:0 6px 22px #22334408}input,button{font:inherit;border:0;min-width:0}
+input{flex:1;padding:9px}button{cursor:pointer;padding:7px 12px;border-radius:8px;color:#40526a;background:#e9eef4;font-size:13px}
+button:hover{filter:brightness(.94)}button:disabled{opacity:.55}form button,#upload{background:#145847;color:#fff;padding:11px 20px}
+nav{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 30px}aside{align-self:start}
+.row{border-top:1px solid #edf0f4;padding:13px 0;overflow-wrap:anywhere}.row>*{flex-shrink:0}
+#upload{width:100%;margin:12px 0}article{border-left:4px solid #238062}
+p{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}details{padding:13px 17px;margin:10px 0}summary{cursor:pointer;overflow-wrap:anywhere}
+h3{margin:20px 0 10px}aside h3{margin-top:0}#notice{color:#973214}
+@media(max-width:800px){main{grid-template-columns:1fr;gap:20px;margin:0}header,main{padding:16px}#status{max-width:50%;overflow-wrap:anywhere}}
+</style>
+<header><b>Runbook</b><span id="status"></span></header>
+<main>
+<section>
+<strong>ON CALL &nbsp; / &nbsp; 故障检索</strong>
+<h1>这次故障，手册里有记录吗？</h1>
+<form><input aria-label="问题" maxlength="500" required placeholder="输入故障现象或错误码…" id="q"><button>查手册 ↗</button></form>
+<nav><button>网关发布后 502</button><button>订单重复消费</button><button>连接池耗尽</button><button>缓存雪崩</button></nav>
+<div id="result" aria-live="polite">选择一个示例，查看故障记录和对应的原文位置。</div>
+</section>
+<aside>
+<h3>知识库</h3>
+<div id="files"></div>
+<input id="file" type="file" accept=".md,.txt" hidden>
+<button id="upload">＋ 导入手册</button>
+<small>UTF-8 · Markdown 或 TXT · 64 KiB 以内<br>示例为虚构演练数据。启用模型后，相关内容会发送至配置的模型服务。</small>
+<p id="notice" role="alert"></p>
+</aside>
+</main>
+<script>
+const $ = s => document.querySelector(s)
+function add(parent,tag,text){
+  const node=document.createElement(tag)
+  node.textContent=text
+  parent.append(node)
+  return node
+}
+async function api(path,method='GET',body){
+  const res=await fetch(path,{method,body,headers:{'X-Runbook':'1'}})
+  const data=await res.json()
+  if(!res.ok) throw Error(data.error)
+  return data
+}
+let names=[]
+async function refresh(){
+  const data=await api('/docs')
+  $('#status').textContent=data.search+'  /  '+data.chat
+  $('#files').replaceChildren()
+  names=data.files.map(f=>f.name)
+  for(const f of data.files){
+    const row=add($('#files'),'div',f.name)
+    row.className='row'
+    if(f.sample) add(row,'small','示例')
+    else add(row,'button','删除').onclick=()=>{
+      if(confirm('删除 '+f.name+'？')) change(f.name,'DELETE')
+    }
+  }
+}
+async function change(name,method,body){
+  $('#notice').textContent='正在更新索引…'
+  try{
+    await api('/docs/'+encodeURIComponent(name),method,body)
+    await refresh()
+    request++
+    $('#notice').textContent='索引已更新'
+    $('#result').textContent='知识库已更新，请重新提问。'
+  }catch(e){$('#notice').textContent=e.message}
+}
+$('#upload').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file)return
+  if(file.size>65536){$('#notice').textContent='文件超过 64 KiB';return}
+  if(names.includes(file.name)&&!confirm('覆盖同名手册？'))return
+  await change(file.name,'PUT',await file.text())
+}
+for(const btn of document.querySelectorAll('nav button')){
+  btn.onclick=()=>{$('#q').value=btn.textContent;$('form').requestSubmit()}
+}
+let request=0
+$('form').onsubmit=async e=>{
+  e.preventDefault()
+  const id=++request, result=$('#result')
+  result.textContent='正在查找证据…'
+  try{
+    const data=await api('/ask','POST',$('#q').value)
+    if(id!==request)return
+    result.replaceChildren()
+    const box=add(result,'article','')
+    add(box,'strong',data.mode)
+    add(box,'p',data.answer)
+    if(data.sources.length)add(result,'h3','引用原文 · '+data.sources.length)
+    for(const s of data.sources){
+      const detail=add(result,'details','')
+      add(detail,'summary','['+s.id+'] '+s.heading+' · '+s.file+' L'+s.line)
+      add(detail,'p',s.text)
+      add(detail,'small','BM25 '+s.bm25.toFixed(3)+'   /   Cos '+s.cosine.toFixed(3)+'   /   RRF '+s.rrf.toFixed(4))
+    }
+  }catch(e){if(id===request)result.textContent=e.message}
+}
+refresh().catch(e=>$('#notice').textContent=e.message)
+</script>
+</html>
